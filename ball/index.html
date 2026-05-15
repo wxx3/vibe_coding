@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>极简小恐龙跑酷</title>
+    <style>
+        /* CSS 样式设计 */
+        :root {
+            --bg-color: #f7f7f7;
+            --text-color: #535353;
+            --dino-color: #535353;
+            --obstacle-color: #535353;
+            --ground-color: #535353;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: var(--bg-color);
+            font-family: 'Courier New', Courier, monospace;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: 800px;
+            height: 200px;
+            background-color: var(--bg-color);
+            border-bottom: 2px solid var(--ground-color);
+            overflow: hidden;
+        }
+
+        #game-canvas {
+            display: block;
+        }
+
+        /* 分数显示 */
+        #score-board {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            color: var(--text-color);
+            font-size: 18px;
+            text-align: right;
+        }
+
+        #high-score {
+            margin-right: 15px;
+            opacity: 0.6;
+        }
+
+        /* 界面弹窗 */
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background-color: rgba(247, 247, 247, 0.8);
+            z-index: 10;
+        }
+
+        .overlay h1 {
+            color: var(--text-color);
+            margin-bottom: 20px;
+            font-size: 24px;
+            letter-spacing: 2px;
+        }
+
+        .overlay p {
+            color: var(--text-color);
+            font-size: 14px;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        /* 按钮样式 */
+        #restart-btn {
+            margin-top: 15px;
+            padding: 10px 20px;
+            background-color: var(--text-color);
+            color: white;
+            border: none;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 16px;
+            transition: opacity 0.2s;
+        }
+
+        #restart-btn:hover {
+            opacity: 0.8;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <!-- 分数 -->
+        <div id="score-board">
+            <span id="high-score">HI 00000</span>
+            <span id="current-score">00000</span>
+        </div>
+
+        <!-- 画布 -->
+        <canvas id="game-canvas" width="800" height="200"></canvas>
+
+        <!-- 开始界面 -->
+        <div id="start-screen" class="overlay">
+            <h1>RUN DINO RUN</h1>
+            <p>按下 [空格] 或 [上方向键] 开始游戏</p>
+            <p style="margin-top: 10px; font-size: 12px;">跳跃: 空格/↑ | 下蹲: ↓</p>
+        </div>
+
+        <!-- 游戏结束界面 -->
+        <div id="game-over-screen" class="overlay hidden">
+            <h1>GAME OVER</h1>
+            <p id="final-score">得分: 00000</p>
+            <button id="restart-btn">重新开始</button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * 游戏逻辑实现
+         */
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('current-score');
+        const highScoreElement = document.getElementById('high-score');
+        const startScreen = document.getElementById('start-screen');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const finalScoreElement = document.getElementById('final-score');
+        const restartBtn = document.getElementById('restart-btn');
+
+        // 游戏配置
+        const GRAVITY = 0.6;
+        const INITIAL_SPEED = 5;
+        const SPEED_INCREMENT = 0.001;
+        const MAX_SPEED = 15;
+        const SPAWN_INTERVAL_MIN = 800;
+        const SPAWN_INTERVAL_MAX = 2000;
+
+        // 游戏状态
+        let gameState = 'START'; // START, PLAYING, GAMEOVER
+        let score = 0;
+        let highScore = localStorage.getItem('dinoHighScore') || 0;
+        let gameSpeed = INITIAL_SPEED;
+        let lastTime = 0;
+        let spawnTimer = 0;
+        let nextSpawnTime = 1000;
+
+        // 玩家对象
+        const dino = {
+            x: 50,
+            y: 150,
+            width: 40,
+            height: 44,
+            originalHeight: 44,
+            duckHeight: 25,
+            dy: 0,
+            jumpForce: -12,
+            groundY: 150,
+            isJumping: false,
+            isDucking: false,
+            animationFrame: 0,
+            
+            draw() {
+                ctx.fillStyle = '#535353';
+                
+                const drawX = this.x;
+                const drawY = this.y;
+                const w = this.width;
+                const h = this.height;
+
+                if (this.isDucking && !this.isJumping) {
+                    // 下蹲状态：身体更长更矮
+                    ctx.fillRect(drawX, drawY + 10, w + 15, h - 10);
+                    // 头部前伸
+                    ctx.fillRect(drawX + w + 5, drawY + 10, 15, 10);
+                    // 眼睛
+                    ctx.fillStyle = '#f7f7f7';
+                    ctx.fillRect(drawX + w + 15, drawY + 12, 2, 2);
+                    ctx.fillStyle = '#535353';
+                } else {
+                    // 正常/跳跃状态
+                    // 身体
+                    ctx.fillRect(drawX, drawY + 15, w - 10, h - 25);
+                    // 颈部
+                    ctx.fillRect(drawX + w - 20, drawY + 5, 10, 15);
+                    // 头部
+                    ctx.fillRect(drawX + w - 20, drawY, 25, 12);
+                    // 尾巴
+                    ctx.fillRect(drawX - 5, drawY + 15, 5, 10);
+                    // 眼睛
+                    ctx.fillStyle = '#f7f7f7';
+                    ctx.fillRect(drawX + w - 5, drawY + 2, 2, 2);
+                    ctx.fillStyle = '#535353';
+
+                    // 腿 (跑步动画)
+                    if (!this.isJumping && gameState === 'PLAYING') {
+                        this.animationFrame = (this.animationFrame + 0.15) % 2;
+                        if (Math.floor(this.animationFrame) === 0) {
+                            ctx.fillRect(drawX + 5, drawY + h - 10, 8, 10); // 左腿
+                            ctx.fillRect(drawX + w - 15, drawY + h - 15, 8, 5); // 右腿抬起
+                        } else {
+                            ctx.fillRect(drawX + 5, drawY + h - 15, 8, 5); // 左腿抬起
+                            ctx.fillRect(drawX + w - 15, drawY + h - 10, 8, 10); // 右腿
+                        }
+                    } else {
+                        // 跳跃或静止时腿的姿势
+                        ctx.fillRect(drawX + 5, drawY + h - 10, 8, 10);
+                        ctx.fillRect(drawX + w - 15, drawY + h - 10, 8, 10);
+                    }
+                }
+            },
+
+            update() {
+                // 跳跃逻辑
+                if (this.isJumping) {
+                    this.dy += GRAVITY;
+                    this.y += this.dy;
+
+                    if (this.y >= this.groundY) {
+                        this.y = this.groundY;
+                        this.dy = 0;
+                        this.isJumping = false;
+                    }
+                }
+
+                // 下蹲逻辑
+                if (this.isDucking && !this.isJumping) {
+                    this.height = this.duckHeight;
+                    this.y = this.groundY + (this.originalHeight - this.duckHeight);
+                } else {
+                    this.height = this.originalHeight;
+                    if (!this.isJumping) this.y = this.groundY;
+                }
+            },
+
+            jump() {
+                if (!this.isJumping) {
+                    this.isJumping = true;
+                    this.dy = this.jumpForce;
+                }
+            }
+        };
+
+        // 障碍物类
+        class Obstacle {
+            constructor(type) {
+                this.type = type; // 'cactus' 或 'bird'
+                this.x = canvas.width;
+                
+                if (type === 'cactus') {
+                    const sizes = [
+                        { w: 20, h: 40 },
+                        { w: 40, h: 45 },
+                        { w: 60, h: 40 }
+                    ];
+                    const size = sizes[Math.floor(Math.random() * sizes.length)];
+                    this.width = size.w;
+                    this.height = size.h;
+                    this.y = 200 - this.height - 5;
+                } else {
+                    this.width = 40;
+                    this.height = 30;
+                    // 鸟随机出现在三个高度：低(需跳)、中(需蹲或跳)、高(无需操作)
+                    const heights = [130, 100, 70];
+                    this.y = heights[Math.floor(Math.random() * heights.length)];
+                    this.wingState = 0;
+                }
+            }
+
+            draw() {
+                ctx.fillStyle = '#535353';
+                if (this.type === 'cactus') {
+                    // 主干
+                    ctx.fillRect(this.x + this.width/4, this.y, this.width/2, this.height);
+                    // 左侧分支
+                    ctx.fillRect(this.x, this.y + this.height/3, this.width/4, this.height/2);
+                    ctx.fillRect(this.x, this.y + this.height/3, this.width/2, 5);
+                    // 右侧分支
+                    ctx.fillRect(this.x + this.width*3/4, this.y + this.height/4, this.width/4, this.height/2);
+                    ctx.fillRect(this.x + this.width/2, this.y + this.height/4, this.width/2, 5);
+                } else {
+                    // 鸟绘制
+                    // 身体
+                    ctx.fillRect(this.x + 10, this.y + 5, 20, 10);
+                    // 头部/喙
+                    ctx.fillRect(this.x + 30, this.y + 5, 10, 5);
+                    // 眼睛
+                    ctx.fillStyle = '#f7f7f7';
+                    ctx.fillRect(this.x + 32, this.y + 6, 2, 2);
+                    ctx.fillStyle = '#535353';
+                    
+                    // 翅膀动画
+                    this.wingState = (this.wingState + 0.15) % 2;
+                    if (Math.floor(this.wingState) === 0) {
+                        // 翅膀向上
+                        ctx.fillRect(this.x + 15, this.y - 10, 10, 15);
+                    } else {
+                        // 翅膀向下
+                        ctx.fillRect(this.x + 15, this.y + 15, 10, 15);
+                    }
+                }
+            }
+
+            update() {
+                this.x -= gameSpeed;
+            }
+        }
+
+        let obstacles = [];
+
+        // 初始化/重置
+        function init() {
+            score = 0;
+            gameSpeed = INITIAL_SPEED;
+            obstacles = [];
+            dino.y = dino.groundY;
+            dino.dy = 0;
+            dino.isJumping = false;
+            dino.isDucking = false;
+            updateScoreDisplay();
+            highScoreElement.innerText = `HI ${String(Math.floor(highScore)).padStart(5, '0')}`;
+        }
+
+        function updateScoreDisplay() {
+            scoreElement.innerText = String(Math.floor(score)).padStart(5, '0');
+        }
+
+        // 碰撞检测
+        function checkCollision(rect1, rect2) {
+            // 稍微缩小碰撞盒，提升容错率
+            const padding = 5;
+            return (
+                rect1.x + padding < rect2.x + rect2.width - padding &&
+                rect1.x + rect1.width - padding > rect2.x + padding &&
+                rect1.y + padding < rect2.y + rect2.height - padding &&
+                rect1.y + rect1.height - padding > rect2.y + padding
+            );
+        }
+
+        // 游戏循环
+        function gameLoop(timestamp) {
+            if (gameState !== 'PLAYING') return;
+
+            const deltaTime = timestamp - lastTime;
+            lastTime = timestamp;
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 更新背景 (这里主要是清除和绘制地面)
+            ctx.beginPath();
+            ctx.moveTo(0, 195);
+            ctx.lineTo(canvas.width, 195);
+            ctx.strokeStyle = '#535353';
+            ctx.stroke();
+
+            // 更新并绘制玩家
+            dino.update();
+            dino.draw();
+
+            // 生成障碍物
+            spawnTimer += deltaTime;
+            if (spawnTimer >= nextSpawnTime) {
+                const type = (score > 500 && Math.random() > 0.7) ? 'bird' : 'cactus';
+                obstacles.push(new Obstacle(type));
+                spawnTimer = 0;
+                // 随机下一次生成时间，随速度加快而缩短
+                nextSpawnTime = Math.random() * (SPAWN_INTERVAL_MAX - SPAWN_INTERVAL_MIN) + SPAWN_INTERVAL_MIN;
+                nextSpawnTime /= (gameSpeed / INITIAL_SPEED);
+            }
+
+            // 更新并绘制障碍物
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                obstacles[i].update();
+                obstacles[i].draw();
+
+                // 碰撞检测
+                if (checkCollision(dino, obstacles[i])) {
+                    gameOver();
+                }
+
+                // 移除超出屏幕的障碍物
+                if (obstacles[i].x + obstacles[i].width < 0) {
+                    obstacles.splice(i, 1);
+                }
+            }
+
+            // 更新分数和难度
+            score += 0.15;
+            if (gameSpeed < MAX_SPEED) {
+                gameSpeed += SPEED_INCREMENT;
+            }
+            updateScoreDisplay();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // 游戏结束
+        function gameOver() {
+            gameState = 'GAMEOVER';
+            gameOverScreen.classList.remove('hidden');
+            finalScoreElement.innerText = `得分: ${String(Math.floor(score)).padStart(5, '0')}`;
+            
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('dinoHighScore', highScore);
+            }
+        }
+
+        // 开始游戏
+        function startGame() {
+            if (gameState === 'PLAYING') return;
+            
+            init();
+            gameState = 'PLAYING';
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            lastTime = performance.now();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // 键盘交互
+        window.addEventListener('keydown', (e) => {
+            if (gameState === 'START' || gameState === 'GAMEOVER') {
+                if (e.code === 'Space' || e.code === 'ArrowUp') {
+                    startGame();
+                }
+                return;
+            }
+
+            if (gameState === 'PLAYING') {
+                if (e.code === 'Space' || e.code === 'ArrowUp') {
+                    dino.jump();
+                }
+                if (e.code === 'ArrowDown') {
+                    dino.isDucking = true;
+                }
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'ArrowDown') {
+                dino.isDucking = false;
+            }
+        });
+
+        // 按钮点击
+        restartBtn.addEventListener('click', startGame);
+
+        // 初始化显示
+        highScoreElement.innerText = `HI ${String(Math.floor(highScore)).padStart(5, '0')}`;
+    </script>
+</body>
+</html>
